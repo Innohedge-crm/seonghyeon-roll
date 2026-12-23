@@ -498,7 +498,7 @@ function ask(msg,ok){return new Promise(res=>{
   const ov=modal(`<h3>확인</h3><p>${msg}</p><div class="mfoot"><button class="btn" data-x="0">취소</button><button class="btn pri" data-x="1">${esc(ok||'확인')}</button></div>`);
   ov.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{ov.remove();res(b.dataset.x==='1')});
 })}
-const opts=(arr,sel,blank)=>(blank!=null?`<option value="">${esc(blank)}</option>`:'')+arr.map(v=>`<option ${v===sel?'selected':''}>${esc(v)}</option>`).join('');
+const opts=(arr,sel,blank)=>{const a=(sel&&!arr.includes(sel))?arr.concat([sel]):arr;return (blank!=null?`<option value="">${esc(blank)}</option>`:'')+a.map(v=>`<option ${v===sel?'selected':''}>${esc(v)}</option>`).join('')};
 const pill=(t,c)=>`<span class="pill ${c||''}">${esc(t)}</span>`;
 
 /* ============ 메뉴 ============ */
@@ -934,8 +934,8 @@ function buildReport(kind,arg){
   }
   if(kind==='members'){
     const list=activeMembers().slice().sort(byDist);
-    return {title:`${church} 교인명부`,sub:`${fmtY(T)} 기준 · ${list.length}명`,cols:['번호','이름','성별','생년월일','직분','구역','전도회','봉사','연락처','등록일','세례','상태'],
-      rows:list.map((m,i)=>[i+1,m.name,m.gender||'',fmtBirth(m.birth)+(m.lunar?'(음)':''),m.title||'',m.district||'',m.society||'',(m.ministries||[]).join(', '),m.phone||'',fmtY(m.regDate),m.baptism||'',m.status]),landscape:true,sheet:'교인명부'};
+    return {title:`${church} 교인명부`,sub:`${fmtY(T)} 기준 · ${list.length}명`,cols:['번호','이름','성별','생년월일','직분','구역','전도회','봉사','연락처','주소','등록일','세례','상태'],
+      rows:list.map((m,i)=>[i+1,m.name,m.gender||'',fmtBirth(m.birth)+(m.lunar?'(음)':''),m.title||'',m.district||'',m.society||'',(m.ministries||[]).join(', '),m.phone||'',m.address||'',fmtY(m.regDate),m.baptism||'',m.status]),xlsxOnly:[9],landscape:true,sheet:'교인명부'};
   }
   if(kind==='assembly'){
     const list=activeMembers().filter(m=>m.status==='정회원'&&(ageOf(m.birth)==null||ageOf(m.birth)>=s.assemblyAge)).sort((a,b)=>ko(a.name,b.name));
@@ -972,7 +972,7 @@ function toSheet(r){
   const aoa=[[r.title],[r.sub||''],[],r.cols,...r.rows];
   const ws=XLSX.utils.aoa_to_sheet(aoa);
   ws['!merges']=[{s:{r:0,c:0},e:{r:0,c:Math.max(0,r.cols.length-1)}}];
-  ws['!cols']=r.cols.map((c,i)=>({wch:Math.max(4,Math.min(30,Math.max(String(c).length*2,...r.rows.map(x=>String(x[i]==null?'':x[i]).length*(/[가-힣]/.test(String(x[i]))?2:1)))+1))}));
+  ws['!cols']=r.cols.map((c,i)=>({wch:Math.max(4,Math.min(c==='주소'?70:30,Math.max(String(c).length*2,...r.rows.map(x=>String(x[i]==null?'':x[i]).length*(/[가-힣]/.test(String(x[i]))?2:1)))+1))}));
   return ws;
 }
 function reportHTML(r){
@@ -1005,6 +1005,7 @@ async function exportReport(kind,fmt){
   }
   const r=buildReport(kind);const base=`${r.title.replace(/\s+/g,'_')}_${stamp}`;
   if(fmt==='xlsx'){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,toSheet(r),r.sheet.slice(0,31));return Host.saveFile(base+'.xlsx',new Uint8Array(XLSX.write(wb,{type:'array',bookType:'xlsx'})))}
+  if(r.xlsxOnly){const drop=new Set(r.xlsxOnly);const keep=(x,i)=>!drop.has(i);r.cols=r.cols.filter(keep);r.rows=r.rows.map(x=>x.filter(keep))}
   return Host.savePDF(base+'.pdf',reportHTML(r),r.landscape);
 }
 
