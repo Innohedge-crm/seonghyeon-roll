@@ -23,7 +23,7 @@ function createWindow() {
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: '파일', submenu: [
-      { label: '데이터 폴더 열기', click: () => { ensure(); shell.openPath(dataDir()); } },
+      { label: '데이터 폴더 열기', click: () => { if (isLocked()) return dialog.showMessageBox(win, { message: '비밀번호를 입력한 뒤 열 수 있습니다.' }); ensure(); shell.openPath(dataDir()); } },
       { label: '업데이트 확인', click: () => checkUpdate(true) },
       { label: `버전 정보 (v${app.getVersion()})`, click: () => dialog.showMessageBox(win, { message: `성현교회 출석부 v${app.getVersion()}`, detail: `데이터 위치: ${dataDir()}` }) },
       { type: 'separator' }, { role: 'quit', label: '종료' } ] },
@@ -37,13 +37,44 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
 }
 
+/* ---------- 시작 비밀번호 (이 PC에만 저장, 비밀번호 자체는 저장하지 않음) ----------
+   잠겨 있는 동안에는 교인 자료를 읽지도 쓰지도 않는다. 잊었을 때: 데이터 폴더의 lock.json을 지우면 풀린다(담당자만). */
+const lockFile = () => path.join(dataDir(), 'lock.json');
+const lock = { open: false, fails: 0, until: 0 };
+function lockCfg() {
+  let t; try { t = fs.readFileSync(lockFile(), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  try { const c = JSON.parse(t); if (c && c.salt && c.hash) return c; } catch { /* 아래에서 처리 */ }
+  return { broken: true };                       // 파일이 깨졌으면 열어 주지 않는다
+}
+const isLocked = () => !lock.open && !!lockCfg();
+const hashPw = (pw, salt) => crypto.scryptSync(String(pw).normalize('NFC'), salt, 32).toString('hex');
+function checkPw(pw) {
+  const c = lockCfg(); if (!c) return { ok: true };
+  if (c.broken) return { ok: false, error: '잠금 파일이 손상되었습니다. 담당자에게 문의하세요.' };
+  const wait = Math.ceil((lock.until - Date.now()) / 1000); if (wait > 0) return { ok: false, error: `여러 번 틀렸습니다. ${wait}초 뒤에 다시 입력하세요.` };
+  if (crypto.timingSafeEqual(Buffer.from(hashPw(pw, c.salt), 'hex'), Buffer.from(c.hash, 'hex'))) { lock.fails = 0; return { ok: true }; }
+  if (++lock.fails >= 5) { lock.fails = 0; lock.until = Date.now() + 60000; return { ok: false, error: '5번 틀렸습니다. 1분 뒤에 다시 입력하세요.' }; }
+  return { ok: false, error: '비밀번호가 맞지 않습니다.' };
+}
+const mustOpen = () => { if (isLocked()) throw new Error('locked'); };
+ipcMain.handle('lock:state', () => ({ set: !!lockCfg(), locked: isLocked() }));
+ipcMain.handle('lock:open', (e, pw) => { const r = checkPw(pw); if (r.ok) { lock.open = true; resumeLan(); } return r; });
+ipcMain.handle('lock:set', (e, cur, pw) => {
+  const r = checkPw(cur); if (!r.ok) return r;
+  if (String(pw || '').length < 4) return { ok: false, error: '4자 이상 입력하세요.' };
+  ensure(); const salt = crypto.randomBytes(16).toString('hex'), tmp = lockFile() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ v: 1, salt, hash: hashPw(pw, salt) })); fs.renameSync(tmp, lockFile());
+  lock.open = true; return { ok: true };
+});
+ipcMain.handle('lock:clear', (e, cur) => { const r = checkPw(cur); if (r.ok && lockCfg()) { fs.unlinkSync(lockFile()); lock.open = true; } return r; });
+
 ipcMain.handle('data:load', () => {
-  ensure();
+  mustOpen(); ensure();
   try { return JSON.parse(fs.readFileSync(dataFile(), 'utf8')); } catch { return null; }
 });
 
 ipcMain.handle('data:save', (e, db) => {
-  ensure();
+  mustOpen(); ensure();
   const tmp = dataFile() + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db));
   fs.renameSync(tmp, dataFile());
@@ -174,7 +205,9 @@ function stopLan() {
   saveLanCfg(Object.assign(lanCfg(), { enabled: false }));
   return true;
 }
-ipcMain.handle('lan:start', () => startLan());
+ipcMain.handle('lan:start', () => { mustOpen(); return startLan(); });
+// 지난번에 태블릿 연결을 켜 두었으면 다시 켬 (잠겨 있으면 비밀번호를 넣은 뒤에)
+function resumeLan() { if (!isLocked() && lanCfg().enabled) startLan().catch(() => {}); }
 ipcMain.handle('lan:stop', () => stopLan());
 
 /* ---------- 자동 업데이트 (GitHub Releases) ---------- */
@@ -220,8 +253,7 @@ ipcMain.handle('app:checkUpdate', () => { checkUpdate(true); return true; });
 app.whenReady().then(() => {
   createWindow();
   setupUpdater();
-  // 지난번에 태블릿 연결을 켜 두었으면 다시 켬
-  if (lanCfg().enabled) win.webContents.once('did-finish-load', () => startLan().catch(() => {}));
+  win.webContents.once('did-finish-load', resumeLan);
   // 시작 5초 뒤, 이후 6시간마다 확인
   setTimeout(() => checkUpdate(false), 5000);
   setInterval(() => checkUpdate(false), 6 * 60 * 60 * 1000);

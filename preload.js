@@ -3,6 +3,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('churchAPI', {
   loadData: () => ipcRenderer.invoke('data:load'),
   saveData: (db) => ipcRenderer.invoke('data:save', db),
+  lockState: () => ipcRenderer.invoke('lock:state'),
+  lockOpen: (pw) => ipcRenderer.invoke('lock:open', pw),
+  lockSet: (cur, pw) => ipcRenderer.invoke('lock:set', cur, pw),
+  lockClear: (cur) => ipcRenderer.invoke('lock:clear', cur),
   saveFile: (name, bytes) => ipcRenderer.invoke('file:save', name, bytes),
   savePDF: (name, html, opt) => ipcRenderer.invoke('pdf:save', name, html, opt),
   http: (url, opt) => ipcRenderer.invoke('http', url, opt),

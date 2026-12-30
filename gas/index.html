@@ -1030,6 +1030,7 @@ R.set=()=>{
   <div class="panel"><h2>목록 관리</h2><div class="form"><label class="full">교회 이름<input type="text" data-text="churchName" value="${esc(s.churchName)}"></label>${ta('titles','직분')}${ta('districts','구역')}${ta('societies','전도회')}${ta('ministries','봉사활동')}</div>
     <h2 style="margin-top:14px">예배 이름</h2><div class="form">${s.services.map((v,i)=>`<label>${DOWK[v.dow]}요일<input type="text" data-svc="${i}" value="${esc(v.name)}"></label>`).join('')}</div></div>
   ${APPINFO?`<div class="panel"><h2>프로그램 업데이트</h2><p class="muted">현재 v${esc(APPINFO.version)}. 새 버전이 GitHub에 올라오면 시작할 때 자동으로 받아 설치합니다. 데이터(${esc(APPINFO.dataDir)})는 그대로 유지됩니다.</p><button class="btn" data-act="checkUpdate">지금 업데이트 확인</button></div>`:''}
+  ${Host.kind==='electron'?`<div class="panel"><h2>시작 비밀번호</h2><p class="muted">${LOCKSET?'켜져 있습니다. 이 PC에서 출석부를 켤 때마다 묻습니다.':'꺼져 있습니다. 누구나 이 PC에서 교인 자료를 볼 수 있습니다.'} PC마다 따로 정합니다.</p><div class="row">${LOCKSET?'<button class="btn" data-act="lockForm" data-m="change">바꾸기</button><button class="btn danger" data-act="lockForm" data-m="clear">끄기</button>':'<button class="btn pri" data-act="lockForm" data-m="set">비밀번호 정하기</button>'}</div></div>`:''}
   <div class="panel"><h2>백업 · 복원</h2><p class="muted">전체 데이터를 JSON 파일 하나로 저장합니다. 앱을 옮기거나 문제가 생겼을 때 이 파일로 되돌립니다.</p>
     <div class="row"><button class="btn" data-act="backup">백업 파일 저장</button><label class="btn">백업에서 복원<input type="file" id="restore" accept=".json" hidden></label><button class="btn" data-act="exp" data-r="all" data-f="xlsx">전체 Excel</button></div>
     <div class="sec"><div class="row"><button class="btn danger" data-act="loadDemo">예시 데이터 다시 불러오기</button><button class="btn danger" data-act="wipe">모든 데이터 지우기</button></div></div></div>
@@ -1171,6 +1172,7 @@ const ACT={
   exp:el=>exportReport(el.dataset.r,el.dataset.f),
   sync:()=>sync(),
   lanOpen:()=>lanOpen(),
+  lockForm:el=>lockForm(el.dataset.m),
   toggleAdmin:()=>toggleAdmin(),
   toggleFS:()=>toggleFS(),
   reKey:()=>reKey(),
@@ -1187,10 +1189,33 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.target.matches('tr[data-act]'))e.target.click();
 });
 
+/* ============ 시작 비밀번호 (데스크탑, PC마다 따로) ============ */
+let LOCKSET=false;
+function lockGate(){return new Promise(done=>{
+  const g=document.createElement('div');g.id='lockGate';g.style.cssText='position:fixed;inset:0;z-index:9999;background:var(--bg,#f2f4f1);display:grid;place-items:center;padding:20px';
+  g.innerHTML=`<form class="panel" style="width:min(400px,100%);text-align:center"><h1 style="font-size:22px">성현교회 출석부</h1><p class="muted" style="margin:6px 0 14px">시작 비밀번호를 입력하세요</p><input type="password" id="lgPw" aria-label="시작 비밀번호" autocomplete="off" style="width:100%;font-size:18px;text-align:center"><p id="lgMsg" role="alert" style="min-height:24px;margin:8px 0;color:var(--bad,#b3261e)"></p><button class="btn pri" id="lgGo" style="width:100%;justify-content:center">들어가기</button><p class="muted" style="margin-top:12px;font-size:13px">비밀번호를 잊었으면 담당자에게 문의하세요.</p></form>`;
+  document.body.appendChild(g);const i=g.querySelector('#lgPw'),b=g.querySelector('#lgGo'),m=g.querySelector('#lgMsg');setTimeout(()=>i.focus(),50);
+  g.querySelector('form').onsubmit=async e=>{e.preventDefault();if(!i.value||b.disabled)return;b.disabled=true;let r;try{r=await churchAPI.lockOpen(i.value)}catch(x){r={ok:false,error:'확인하지 못했습니다. 다시 눌러 주세요.'}}
+    b.disabled=false;if(r.ok){g.remove();done();return}m.textContent=r.error;i.value='';i.focus()};
+})}
+function lockForm(mode){ // set: 처음 정하기, change: 바꾸기, clear: 끄기
+  const T={set:'시작 비밀번호 정하기',change:'시작 비밀번호 바꾸기',clear:'시작 비밀번호 끄기'}[mode];
+  const ov=modal(`<h3>${T}</h3><p class="muted">${mode==='clear'?'끄면 누구나 이 PC에서 교인 자료를 볼 수 있습니다.':'이 PC에서 출석부를 켤 때마다 묻습니다. 교인관리 담당자가 정하고, 잊지 않게 따로 적어 두세요.'}</p><div class="form">${mode!=='set'?'<label class="full">지금 비밀번호<input type="password" id="lkC" autocomplete="off"></label>':''}${mode!=='clear'?'<label class="full">새 비밀번호 (4자 이상)<input type="password" id="lkA" autocomplete="off"></label><label class="full">한 번 더<input type="password" id="lkB" autocomplete="off"></label>':''}</div><p id="lkM" role="alert" style="min-height:22px;color:var(--bad,#b3261e)"></p><div class="mfoot"><button class="btn" data-act="close">${mode==='set'?'나중에':'취소'}</button><button class="btn pri" id="lkOk">${mode==='clear'?'끄기':'저장'}</button></div>`);
+  const q=s=>ov.querySelector(s),v=s=>q(s)?q(s).value:'';setTimeout(()=>{const f=ov.querySelector('input');if(f)f.focus()},50);
+  const go_=async()=>{const m=q('#lkM');if(mode!=='clear'){if(v('#lkA').length<4){m.textContent='4자 이상 입력하세요.';return}if(v('#lkA')!==v('#lkB')){m.textContent='두 번 입력한 비밀번호가 서로 다릅니다.';return}}
+    let r;try{r=mode==='clear'?await churchAPI.lockClear(v('#lkC')):await churchAPI.lockSet(v('#lkC'),v('#lkA'))}catch(x){r={ok:false,error:'저장하지 못했습니다: '+(x.message||x)}}
+    if(!r.ok){m.textContent=r.error;return}LOCKSET=mode!=='clear';ov.remove();toast(mode==='clear'?'시작 비밀번호를 껐습니다':'시작 비밀번호를 저장했습니다. 다음에 켤 때부터 묻습니다');if(UI.view==='set')render()};
+  q('#lkOk').onclick=go_;ov.querySelectorAll('input').forEach(i=>i.onkeydown=e=>{if(e.key==='Enter')go_()});
+}
+
 /* ============ 시작 ============ */
 (async function start(){
   let d=null;
-  try{d=await Host.load()}catch(e){}
+  if(Host.kind==='electron'&&churchAPI.lockState){
+    let st;try{st=await churchAPI.lockState()}catch(e){st={set:true,locked:true}}
+    LOCKSET=st.set;if(st.locked)await lockGate();
+    d=await Host.load(); // 읽지 못하면 여기서 멈춘다. 예시 자료로 덮어쓰지 않기 위함
+  }else try{d=await Host.load()}catch(e){}
   if(Host.kind==='electron'&&churchAPI.onLanIncoming)churchAPI.onLanIncoming(lanIncoming);
   if(isTablet())document.body.classList.add('tablet-client');
   if(Host.kind==='lan'){UI.view='att';setInterval(lanPoll,4000)}
@@ -1210,6 +1235,7 @@ document.addEventListener('keydown',e=>{
   }
   if(!d&&Host.kind!=='lan')Host.save(DB);
   render();
+  if(Host.kind==='electron'&&churchAPI.lockState&&!LOCKSET)lockForm('set');
   if(Host.kind==='electron'){syncSoon(1500);setInterval(()=>{if(!syncBusy)syncSoon(0)},3*60*1000);}
 })();
 </script>
